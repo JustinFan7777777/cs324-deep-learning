@@ -1,0 +1,20 @@
+{
+  "n_epochs": 30,
+  "batch_size": 64,
+  "lr": 0.0002,
+  "betas": [
+    0.5,
+    0.999
+  ],
+  "latent_dim": 100,
+  "seed": 42,
+  "save_interval": 4690,
+  "device": "cpu",
+  "torch_version": "2.5.1",
+  "train_size": 60000,
+  "checkpoint_steps": {
+    "start": 0,
+    "halfway": 14070,
+    "final": 28140
+  }
+}

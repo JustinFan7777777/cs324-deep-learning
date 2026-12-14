@@ -1,0 +1,21 @@
+{
+  "input_length": 5,
+  "input_dim": 1,
+  "num_classes": 10,
+  "num_hidden": 128,
+  "batch_size": 128,
+  "learning_rate": 0.001,
+  "max_epoch": 100,
+  "max_norm": 10.0,
+  "data_size": 1000,
+  "portion_train": 0.8,
+  "seed": 42,
+  "device": "cpu",
+  "lr_patience": 0,
+  "train_size": 800,
+  "val_size": 200,
+  "parameters": 67850,
+  "python_version": "3.11.15",
+  "torch_version": "2.5.1",
+  "numpy_version": "1.26.4"
+}

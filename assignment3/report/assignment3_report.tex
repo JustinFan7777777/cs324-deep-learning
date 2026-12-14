@@ -1,0 +1,201 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=20mm,top=23mm,bottom=21mm,headheight=22pt,headsep=7mm,footskip=10mm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,newtxtext,newtxmath}
+\usepackage[default=false,scale=0.95]{sourcesanspro}
+\usepackage{microtype,booktabs,tabularx,fancyhdr,xcolor,pgfplots,pgfplotstable}
+\usepackage[hidelinks]{hyperref}
+\pgfplotsset{compat=1.18}
+\hypersetup{pdftitle={CS324 Assignment 3 | PyTorch LSTM and MNIST GAN},pdfauthor={Fan Xiaole}}
+\definecolor{ink}{HTML}{172D40}
+\definecolor{accent}{HTML}{006C70}
+\definecolor{train}{HTML}{29639B}
+\definecolor{valid}{HTML}{BB4B23}
+\definecolor{muted}{HTML}{455D70}
+\definecolor{grid}{HTML}{D3DFE3}
+\definecolor{pale}{HTML}{F0F6F6}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\renewcommand{\arraystretch}{1.16}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\small\bfseries CS324\enspace\textcolor{muted}{Deep Learning \quad / \quad Assignment 3}}
+\fancyhead[R]{\sffamily\small Fan Xiaole\enspace\textcolor{muted}{12412307}}
+\fancyfoot[L]{\sffamily\small\color{muted}Part I \enspace / \enspace PyTorch LSTM}
+\fancyfoot[R]{\sffamily\small\thepage}
+\renewcommand{\headrule}{\hbox to\headwidth{\color{grid}\leaders\hrule height 0.6pt\hfill}}
+\newcommand{\heading}[1]{\par\vspace{5pt}{\sffamily\bfseries\large\color{accent}#1\par}\nopagebreak}
+\newcommand{\pagetitle}[1]{{\sffamily\bfseries\fontsize{23}{26}\selectfont #1\par}}
+\newcommand{\subtitle}[1]{{\sffamily\bfseries\color{accent}#1\par}}
+\newcommand{\note}[1]{{\small\color{muted}#1\par}}
+\newcommand{\finding}[1]{\par\begingroup\setlength{\fboxsep}{8pt}%
+\noindent\colorbox{pale}{\parbox{\dimexpr\linewidth-2\fboxsep}{\sffamily\color{ink}#1}}\par\endgroup}
+\newcommand{\file}[1]{\texttt{\small #1}}
+\newcommand{\metric}[3]{%
+  \pgfplotstablegetelem{#1}{#2}\of{\history}%
+  \pgfmathprintnumber[fixed,precision=#3,fixed zerofill]{\pgfplotsretval}}
+\newcommand{\rate}[2]{%
+  \pgfplotstablegetelem{#1}{#2}\of{\history}%
+  \edef\percentvalue{\fpeval{round(100*\pgfplotsretval,2)}}%
+  \pgfmathprintnumber[fixed,precision=2,fixed zerofill]{\percentvalue}\%}
+\newcommand{\rowdata}[2]{#1 & \metric{#2}{train_loss}{5} & \rate{#2}{train_acc}
+  & \metric{#2}{val_loss}{5} & \rate{#2}{val_acc}\\}
+\pgfplotstableread[col sep=comma]{results/part1/task1/history.csv}\history
+\pgfplotsset{curve/.style={
+    width=\linewidth,height=51mm, xmin=1,xmax=100,xtick={1,25,50,75,100},
+    xlabel={Epoch}, axis lines=left,axis line style={muted},tick style={muted},
+    ymajorgrids,grid style={grid,thin},tick label style={font=\small\sffamily},
+    xlabel style={font=\small\sffamily},title style={font=\sffamily\bfseries},
+    tick align=outside,clip mode=individual,unbounded coords=jump},
+    tr/.style={color=train,line width=1.05pt,no marks},
+    va/.style={color=valid,line width=0.95pt,no marks}}
+\begin{document}
+\color{ink}
+\pdfbookmark[0]{Part I. PyTorch LSTM}{part1}
+\pdfbookmark[1]{1.1 Implementation and verification}{model}
+\pagetitle{Part I \quad PyTorch LSTM}
+\subtitle{1.1 \quad Task 1 \quad Implementation and verification}
+
+\finding{\textbf{How well do the models remember the first digit?} At length 5 the LSTM and RNN both reached 100\%.
+At length 20 the LSTM led the same-width RNN by 46.17 percentage points.
+Changing how I encoded the digits also changed which ones the LSTM confused (pp.~3--4).}
+
+The last digit of a palindrome equals the first. For example, when the input is
+\(3,7,1,1,7\), the target is \(3\). The model has to retain information about
+the first digit through four further updates. I use \(T\) for the complete
+palindrome length and \(S=T-1\) for the number of recurrent steps.
+I exclude the final position from the model input.
+
+\heading{From a batch of digits to ten scores}
+For a batch of size \(B\), the scalar input has shape \(B\times S\times 1\).
+I initialize \(h_0=c_0=0\) in \(\mathbb R^{B\times H}\) for each batch. Each row represents one
+sequence. I implement Eqs.~(1)--(6) in \file{lstm.py} with two matrix products
+and split the \(B\times4H\) result into four blocks of width \(H\).
+\begin{align*}
+ [a_g,a_i,a_f,a_o] &= x_t W_x^\top+h_{t-1} W_h^\top+b,\\
+ g_t &= \tanh(a_g),\quad i_t=\sigma(a_i),\quad
+ f_t=\sigma(a_f),\quad o_t=\sigma(a_o),\\
+ c_t &= i_t\odot g_t+f_t\odot c_{t-1},\qquad
+ h_t=o_t\odot\tanh(c_t).
+\end{align*}
+Each block has its own weights. I compute the input projections for all \(S\)
+steps together and use an explicit Python loop for the hidden projection,
+which depends on the previous state. Only the input projection carries a bias.
+The forget gate scales the old state, so the direct path from \(c_{t-1}\)
+to \(c_t\) has derivative \(\operatorname{diag}(f_t)\) with the gates held fixed.
+A value near one lets that component carry information across the step.
+
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llr@{}}
+\toprule
+\textbf{Layer} & \textbf{Weight and bias shapes} & \textbf{Parameters at \(H=128\)} \\
+\midrule
+Input projection & \(W_x:(4H,1),\quad b:(4H)\) & 1,024 \\
+Hidden projection & \(W_h:(4H,H)\) & 65,536 \\
+Digit readout & \(W_p:(10,H),\quad b_p:(10)\) & 1,290 \\
+\midrule
+\textbf{Total} & \(4H(1+H+1)+10(H+1)\) & \textbf{67,850} \\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 1.} Trainable parameters for scalar inputs. The same weights are reused at every step,
+so increasing \(S\) lengthens the computation without adding parameters.}
+
+\heading{Loss and parameter updates}
+The final readout is \(p=h_S W_p^\top+b_p\in\mathbb R^{B\times10}\).
+Writing \(y_j\) for the integer target of sequence \(j\), Eqs.~(7)--(9) give
+\[
+ \mathcal L=\frac{1}{B}\sum_{j=1}^{B}
+ \left(\log\sum_{k=0}^{9}\exp(p_{jk})-p_{j,y_j}\right).
+\]
+I pass logits and integer targets to \file{CrossEntropyLoss}, which evaluates
+this expression using log-softmax. Autograd propagates the final loss through
+all \(S\) steps. For each batch I clear gradients, backpropagate, clip the
+global gradient norm at 10 and apply one RMSprop update.
+
+\heading{Numerical checks}
+I compared the packed computation with four separately evaluated affine
+maps in float64. For \((B,S,D,H)=(1,1,1,3),(8,5,1,16),(2,7,10,4)\), the logits
+and the input and parameter gradients agreed at absolute and relative tolerances
+of \(10^{-12}\). Here \(D\) is the number of input features. As an independent
+check, I used central differences on a three-step model with two hidden units.
+All three input values and all 62 parameters passed with step size \(10^{-6}\),
+absolute tolerance \(10^{-5}\) and relative tolerance \(10^{-3}\).
+
+\newpage
+\pdfbookmark[1]{1.1 Training and a transient failure}{train}
+\pagetitle{Training on six-digit palindromes}
+\subtitle{1.1 \quad Task 1 \quad End-to-end training check}
+
+The model first classified \textbf{200 of 200} validation examples correctly at epoch 42.
+At epoch 68 it missed 49. The two curves below show why I kept the full training
+history. This six-digit run checks the implementation. The required \(T=5\) experiment follows on page 3.
+
+\heading{Experimental setup}
+For \(T=6\), three digits determine all six, giving \(10^3=1{,}000\) sequences including
+leading zeros. I split these without overlap into 800 training and 200 validation examples.
+Seed 42 controls sampling, the split and initialization. A separate generator with seed 43
+shuffles the training batches. I verified every length-5 and length-6 input and target in both
+scalar and one-hot encodings. All main experiments use scalar digits.
+
+The LSTM has 128 hidden units. I used RMSprop at a fixed \(10^{-3}\)
+with decay \(0.99\), \(\epsilon=10^{-8}\) and zero momentum for 100 epochs. With batch size 128,
+each epoch has six full training batches and one batch of 32, for 700 updates
+in total. I weight each batch mean by its sample count.
+
+\begin{center}
+{\sffamily\small\bfseries \textcolor{train}{\rule[2pt]{13pt}{1.5pt} Training}
+\quad\textcolor{valid}{\rule[2pt]{13pt}{1.5pt} Validation}}\par
+\begin{minipage}[t]{.485\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[curve,title={Cross-entropy},ymin=0,ymax=2.5,ytick={0,0.5,1,1.5,2,2.5}]
+\addplot[tr] table[x=epoch,y=train_loss] {\history};
+\addplot[va] table[x=epoch,y=val_loss] {\history};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}\hfill
+\begin{minipage}[t]{.485\linewidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[curve,title={Accuracy (\%)},ymin=0,ymax=104,ytick={0,25,50,75,100}]
+\addplot[tr] table[x=epoch,y expr=100*\thisrow{train_acc}] {\history};
+\addplot[va] table[x=epoch,y expr=100*\thisrow{val_acc}] {\history};
+\end{axis}
+\end{tikzpicture}
+\end{minipage}
+\end{center}
+{\small\color{muted}\textbf{Figure 1.} Each point represents one epoch. Training metrics use the
+predictions before each update. Validation uses the weights at the end of the epoch.\par}
+
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}rrrrr@{}}
+\toprule
+\textbf{Epoch} & \textbf{Train loss} & \textbf{Train accuracy} & \textbf{Val. loss} & \textbf{Val. accuracy}\\
+\midrule
+\rowdata{1}{0}
+\rowdata{42}{41}
+\rowdata{68}{67}
+\rowdata{69}{68}
+\rowdata{100}{99}
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 2.} Selected epochs showing the first perfect score, the later drop and the recovery.}
+
+\heading{What changed between two perfect epochs?}
+After epoch 42, validation accuracy fell below 100\% on 13 further epochs.
+It recovered by epoch 69 and stayed perfect for the last 32 epochs.
+At epochs 42 and 100, the geometric mean probability assigned to the correct digit,
+\(\exp(-\mathcal L_{\rm val})\), rose from 0.844 to 0.990. The decisions at those two
+checkpoints were identical, but the later predictions placed more probability
+on the right answers on average.
+
+Epoch 100 also minimized validation loss. Both checkpoints reproduced the metrics.
+A repeat CPU run matched all logs and weights (Python 3.11.15, PyTorch 2.5.1, NumPy 1.26.4).
+\input{report/part1_task2.tex}
+\input{report/part2_gan.tex}
+\end{document}
+

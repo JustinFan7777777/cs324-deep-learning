@@ -1,0 +1,240 @@
+\newpage
+\fancyfoot[L]{\sffamily\small\color{muted}Part II \enspace / \enspace Generative adversarial networks}
+\pdfbookmark[0]{Part II. Generative adversarial networks}{part2}
+\pdfbookmark[1]{2.1 MNIST training and update checks}{gan}
+\pagetitle{Part II \quad Generative adversarial networks}
+\subtitle{2.1 \quad Task 1 \quad Training an unconditional GAN on MNIST}
+
+\finding{\textbf{Do higher generator losses mean worse images?} Between epochs 15 and 30,
+the loss increased, yet real test images found closer generated matches in every digit
+group. A single-digit control shows where that comparison can mislead (pp.~6--7).}
+
+The generator \(G_\theta\) maps \(z\sim\mathcal N(0,I_{100})\) to a grayscale image. The
+discriminator returns a logit \(s_\phi(x)\) for each image. Its training target records
+whether the image came from MNIST or the generator. I used all 60,000 training
+images and ignored their digit labels during optimization.
+
+\heading{From a noise vector to a decision}
+For batch size \(B\), a linear layer maps \(B\times m\) to \(B\times n\) with weights of
+shape \(n\times m\) and a bias of length \(n\). Batch normalization (BN) adds a learned
+scale and shift per output. Each hidden activation is LeakyReLU with slope 0.2
+for negative inputs. I map each real pixel \(u\) to \(u/127.5-1\), matching the output
+range of the generator's final tanh.
+
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lllr@{}}
+\toprule
+\textbf{Network} & \textbf{Linear \(m\to n\)} & \textbf{After the affine map} & \textbf{Parameters}\\
+\midrule
+Generator & \(100\to128\) & LeakyReLU & 12,928\\
+& \(128\to256\) & BN, LeakyReLU & 33,536\\
+& \(256\to512\) & BN, LeakyReLU & 132,608\\
+& \(512\to1{,}024\) & BN, LeakyReLU & 527,360\\
+& \(1{,}024\to784\) & tanh, reshape to \(B\times1\times28\times28\) & 803,600\\
+\midrule
+Discriminator & \(784\to512\) & LeakyReLU & 401,920\\
+& \(512\to256\) & LeakyReLU & 131,328\\
+& \(256\to1\) & Raw logit of shape \(B\times1\) & 257\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 6.} I flatten each image before the first discriminator layer.
+The generator has 1,510,032 trainable parameters and the discriminator has 533,505.
+BN running statistics are buffers and do not enter these counts.}
+
+\heading{From the minimax game to the two updates}
+Write \(D_\phi(x)=\sigma(s_\phi(x))\) and \(\hat x=G_\theta(z)\). I evaluate both objectives
+with \file{BCEWithLogitsLoss} on raw logits. The discriminator minimizes the
+negative of Eq.~(10), scaled by \(1/2\) to average the two batch means.
+\begin{align*}
+\mathcal L_D &=-\tfrac12\big[
+\mathbb E_x \log D_\phi(x)+\mathbb E_z\log(1-D_\phi(\hat x))\big],\\
+\mathcal L_G &=-\mathbb E_z\log D_\phi(\hat x).
+\end{align*}
+For the generator I use the non-saturating loss. With \(p=D_\phi(\hat x)\), the
+per-example derivative with respect to the fake logit is \(p-1\).
+The minimax term \(\log(1-p)\) would give \(-p\). If \(p=0.01\), these derivatives
+are \(-0.99\) and \(-0.01\). The first retains a strong signal at the logit even
+when the discriminator easily spots a fake.
+
+\textbf{Generator step.} I freeze the discriminator weights while keeping the
+path from its score to the generated pixels differentiable. I give each fake a target of 1
+and update \(\theta\) once.
+
+\textbf{Discriminator step.} I reuse the fake images produced before the generator
+update. I detach them, restore the discriminator gradients and recompute its logits.
+The targets are 1 for real images and 0 for fakes.
+
+\heading{Checking the gradient paths}
+On a batch of seven synthetic images, I compared both losses and every parameter gradient
+against separate softplus expressions using identical initial weights and noise.
+All agreed within absolute tolerance \(10^{-6}\) and relative tolerance \(10^{-5}\).
+At the generator step the discriminator weights were unchanged and had no gradients.
+
+\newpage
+\pdfbookmark[1]{2.2 Fixed inputs at three checkpoints}{panels}
+\pagetitle{The same 25 inputs across training}
+\subtitle{2.2 \quad Task 2 \quad Initialization, midpoint and final samples}
+
+I trained for 30 epochs with seed 42. Both Adam optimizers used a learning rate of
+\(2\times10^{-4}\) and \((\beta_1,\beta_2)=(0.5,0.999)\). Each epoch contained 937
+batches of 64 and one of 32. Saving the generator at 0, 14,070 and 28,140
+completed update pairs gives the start, exact midpoint and end of training.
+
+\begin{center}
+\includegraphics[width=\linewidth]{results/analysis/grids.pdf}
+\end{center}
+\note{\textbf{Figure 4.} Each position uses one fixed standard normal vector (seed 324).
+I render all three panels on the same grayscale scale, \((G(z)+1)/2\). The notebook
+numbers samples 1--25 from left to right, starting at the top left.}
+
+\heading{Which changes belong to the generator?}
+I saved the running statistics along with the weights and used evaluation mode for
+all three panels. This keeps each image independent of the other 24 vectors in
+the batch. The BN counters matched all three update counts. The grid uses a
+separate random number generator, so drawing previews leaves the training noise
+sequence unchanged.
+
+At initialization, the pixels cluster near mid-gray. By epoch 15, the second
+image in the bottom row (sample 22) already looks like a 7. Its neighbor on
+the left (sample 21) has a trailing stroke that disappears by epoch 30, leaving
+a closed oval. Some defects persist. Sample 10 has a small isolated mark and
+sample 14 has a broken outline. I kept these cases in the grid.
+
+\heading{Why the loss curves need a second check}
+\pgfplotstableread[col sep=comma]{Part 2/checkpoints/history.csv}\ganhistory
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[curve,width=.99\linewidth,height=49mm,xmin=1,xmax=30,
+    xtick={1,5,10,15,20,25,30},ymin=.4,ymax=1.25,ytick={.5,.7,.9,1.1},
+    ylabel={Mean loss},xlabel={Epoch},legend columns=2,
+    legend style={draw=none,fill=none,font=\sffamily\small,at={(.98,.96)},anchor=north east}]
+\addplot[tr] table[x=epoch,y=loss_G] {\ganhistory};
+\addlegendentry{Generator}
+\addplot[va] table[x=epoch,y=loss_D] {\ganhistory};
+\addlegendentry{Discriminator}
+\draw[densely dashed,muted] (axis cs:15,.4) -- (axis cs:15,1.25);
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\note{\textbf{Figure 5.} Sample-weighted mean losses per epoch. The vertical line marks the
+midpoint. The start panel precedes any update, so it has no corresponding epoch loss.}
+
+From epoch 15 to 30, generator loss rose from 0.9570 to 1.0008, while discriminator
+loss fell from 0.5990 to 0.5843. A changing discriminator makes these scores
+difficult to compare across epochs. I therefore measured how close the generated
+images were to a fixed set of real digits.
+
+\newpage
+\pdfbookmark[1]{2.2 A two-way comparison with held-out MNIST}{coverage}
+\pagetitle{How much of MNIST does the GAN cover?}
+\subtitle{2.2 \quad Task 2 \quad A check beyond the 25 displayed samples}
+
+After training, I generated a set \(A\) at each checkpoint from the same 4,096 fresh
+standard normal vectors (seed 326). I compared each set with the 10,000 MNIST test
+images \(R\). I also sampled 4,096 training images without replacement (seed 325) as a reference.
+
+\heading{Two directions answer different questions}
+For images scaled to \([0,1]\), define \(d(x,y)=\|x-y\|_2/28\), the root mean square
+error (RMSE) over 784 pixels. I computed every distance in blocks and took the
+mean distance from each query to its closest match.
+\[
+  \Delta(A\to R)=\frac{1}{|A|}\sum_{x\in A}\min_{y\in R}d(x,y),
+  \qquad
+  \Delta(R\to A)=\frac{1}{|R|}\sum_{y\in R}\min_{x\in A}d(y,x).
+\]
+The first asks whether generated images have close real neighbors. The second
+asks whether the generator covers real examples. Candidate counts differ by direction,
+so I compare rows within each column.
+
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrr@{}}
+\toprule
+\textbf{Set \(A\) (4,096 images)} & \textbf{Set to test \(\Delta(A\to R)\)} &
+\textbf{Test to set \(\Delta(R\to A)\)}\\
+\midrule
+Generator at initialization & 0.4655 & 0.4799\\
+Generator at epoch 15 & 0.1862 & 0.2066\\
+\textbf{Generator at epoch 30} & \textbf{0.1729} & \textbf{0.1923}\\
+\midrule
+Random training subset & 0.1701 & 0.1794\\
+Training subset containing only 1s & 0.0787 & 0.2606\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 7.} Lower distances indicate closer pixel matches. The last row is a
+deliberately restricted control. I took the first 4,096 ones from the same shuffled training set.}
+
+\begin{center}
+\includegraphics[width=.91\linewidth]{results/analysis/distances.pdf}
+\end{center}
+\note{\textbf{Figure 6.} Test-to-set distance by the true class of the test image (892--1,135 images
+per digit). Every query searches the full candidate set. Generated images need no assigned label.}
+
+The test-to-generator distance fell by \textbf{6.96\%} from epoch 15 to 30, with
+improvements in every digit group despite the rise in generator loss.
+At epoch 30 it remained 7.17\% above the real-subset reference. The largest
+absolute gap was for 0 (\(+0.0210\)), although 2 had the largest raw distance
+(\(0.2321\)). The reference accounts for some digits being harder to match in
+pixel space even among real images.
+
+\finding{\textbf{Why measure both directions?} A set containing only 1s gets the lowest
+forward distance yet misses nine classes. Its reverse distance rises to 0.2606.
+Pixel differences are sensitive to stroke width and alignment. These distances
+describe similarity and coverage in one run, with no guarantee of legibility,
+balanced digit frequencies or novelty.}
+
+\newpage
+\pdfbookmark[1]{2.3 Interpolation and two controls}{interpolation}
+\pagetitle{From a handwritten 0 to a 7}
+\subtitle{2.3 \quad Task 3 \quad Seven interior points and two endpoints}
+
+I chose sample 21 (0) and sample 22 (7) by visual inspection of the final grid.
+The notebook uses their original noise vectors \(z_a,z_b\) and the epoch-30
+generator. For \(k=0,\ldots,8\), the nine images in the first row are
+\[
+ t_k=k/8,\qquad z(t_k)=(1-t_k)z_a+t_kz_b,\qquad x_k=G_\theta(z(t_k)).
+\]
+I verified both endpoints against the final grid and used the same pair for two controls.
+
+\begin{center}
+\includegraphics[width=.96\linewidth]{results/analysis/paths.pdf}
+\end{center}
+\note{\textbf{Figure 7.} The top row is the requested linear interpolation. The second row
+rescales the latent vectors as described below. The third row averages endpoint pixels
+with weights \(1-t\) and \(t\). All three rows use the same endpoints and intensity scale.}
+
+\heading{Equal latent steps give unequal changes in the image}
+The oval narrows, develops a descending stroke and briefly resembles a 9.
+The loop then opens into a 7. In the pixel blend, the diagonal of the 7
+appears through the fading oval. The linear latent path retains a compact loop near the middle.
+
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrr@{}}
+\toprule
+\textbf{Step ending at \(k\)} & \textbf{1}&\textbf{2}&\textbf{3}&\textbf{4}&\textbf{5}&\textbf{6}&\textbf{7}&\textbf{8}\\
+\midrule
+Linear latent & .117&.181&\textbf{.250}&.219&.171&.154&.136&.133\\
+Rescaled latent & .043&.085&.196&\textbf{.299}&.237&.187&.148&.113\\
+Pixel blend & .055&.055&.055&.055&.055&.055&.055&.055\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 8.} RMSE between adjacent images in \([0,1]\). Each linear latent step
+has length 1.6725. The largest change occurs at step 3 and moves to step 4 after rescaling.}
+
+\heading{Why rescale the midpoint?}
+For two independent standard normal endpoints, the variance of each coordinate
+along a linear path is \((1-t)^2+t^2\). At \(t=1/2\) it falls to \(1/2\).
+Dividing \(z(t)\) by \(\sqrt{(1-t)^2+t^2}\) restores unit marginal variance under
+that sampling assumption and preserves both endpoints. For the chosen pair,
+the unscaled midpoint has norm 6.96, compared with 8.93 and 10.33 at the ends.
+
+Across 512 independent, unselected pairs (seed 327), rescaling raised the mean
+midpoint norm from 7.07 to 10.00 and changed the generated image by 0.158 RMSE
+on average. The unscaled midpoint differed from the pixel blend by 0.221.
+These distances measure sensitivity to the path. Visual quality remains a separate question.
+
+\note{\textbf{Reproduction.} See \file{README.md} for commands, \file{gan\_results.ipynb}
+for the required panels and \file{report/analysis.py} for the controls and measurements in
+\file{results/analysis/metrics.json}.}

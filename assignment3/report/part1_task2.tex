@@ -1,0 +1,146 @@
+\newpage
+\pdfbookmark[1]{1.2 Paired comparisons at three lengths}{lengths}
+\pagetitle{How long can the models retain a digit?}
+\subtitle{1.2 \quad Task 2 \quad LSTM and vanilla RNN comparison}
+
+All three models classified every validation example correctly at \(T=5\) for
+all three seeds. At \(T=20\), the LSTM reached \textbf{91.17\%} mean accuracy.
+The vanilla RNN with the same hidden width reached \textbf{45.00\%}.
+The gap grew from zero to 46.17 percentage points as the number of recurrent
+steps increased from four to nineteen.
+
+\heading{Paired experiments}
+Assignment 2 used 10,000 updates on freshly generated sequences. I reused its
+tanh RNN code and retrained all models here for \textbf{700 updates} with the settings on
+page 2. Each length and seed shares 1,000 unique palindromes, the 800/200 split
+and the order of training batches across architectures. This exhausts the \(10^{\lceil T/2\rceil}\)
+possible palindromes at \(T=5\). At \(T=10,20\) it samples a subset. I report
+epoch 100 for all 27 runs, including the weakest seeds.
+
+\pgfplotstableread[col sep=comma]{results/part1/task2/summary.csv}\comparison
+\pgfplotstableread[col sep=comma]{results/part1/task2/curves.csv}\trajectories
+\newcommand{\cellvalue}[3]{%
+  \pgfplotstablegetelem{#1}{#2}\of{\comparison}%
+  \pgfmathprintnumber[fixed,precision=#3,fixed zerofill]{\pgfplotsretval}}
+\newcommand{\resultrow}[3]{#1 & #2 &
+  \cellvalue{#3}{seed42}{1} & \cellvalue{#3}{seed43}{1} & \cellvalue{#3}{seed44}{1} &
+  \cellvalue{#3}{mean_pct}{2}\,\(\pm\)\,\cellvalue{#3}{sd_pp}{2} &
+  \cellvalue{#3}{mean_loss}{4}\\}
+\begin{center}
+\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrrrr@{}}
+\toprule
+\(\boldsymbol{T}\) & \textbf{Model} & \textbf{Seed 42} & \textbf{Seed 43} &
+\textbf{Seed 44} & \textbf{Mean \(\pm\) SD (\%)} & \textbf{Mean loss}\\
+\midrule
+\resultrow{5}{LSTM 128}{0}
+\resultrow{}{RNN 128}{1}
+\resultrow{}{RNN 255}{2}
+\midrule
+\resultrow{10}{LSTM 128}{3}
+\resultrow{}{RNN 128}{4}
+\resultrow{}{RNN 255}{5}
+\midrule
+\resultrow{20}{LSTM 128}{6}
+\resultrow{}{RNN 128}{7}
+\resultrow{}{RNN 255}{8}
+\bottomrule
+\end{tabular*}
+\end{center}
+{\small\color{muted}\textbf{Table 3.} Validation accuracy in percent and mean
+cross-entropy at epoch 100. SD is the sample standard deviation across seeds.
+The number next to each model gives its hidden width.\par}
+
+\definecolor{wide}{HTML}{775A96}
+\newcommand{\lengthpanel}[1]{%
+  \begin{minipage}{.326\linewidth}\centering
+  \begin{tikzpicture}
+  \begin{axis}[curve,width=\linewidth,height=46mm,title={\(T=#1\)},
+      xmin=1,xmax=100,xtick={1,50,100},ymin=0,ymax=104,ytick={0,50,100},
+      xlabel={},restrict expr to domain={\thisrow{T}}{#1:#1}]
+    \addplot[no marks,color=wide,line width=.85pt] table[x=epoch,y=WideRNN] {\trajectories};
+    \addplot[va] table[x=epoch,y=RNN] {\trajectories};
+    \addplot[tr] table[x=epoch,y=LSTM] {\trajectories};
+  \end{axis}
+  \end{tikzpicture}
+  \end{minipage}}
+\begin{center}
+{\sffamily\small\bfseries
+\textcolor{train}{\rule[2pt]{12pt}{1.5pt} LSTM 128}\qquad
+\textcolor{valid}{\rule[2pt]{12pt}{1.5pt} RNN 128}\qquad
+\textcolor{wide}{\rule[2pt]{12pt}{1.5pt} RNN 255}}\par
+\lengthpanel{5}\hfill\lengthpanel{10}\hfill\lengthpanel{20}
+\end{center}
+{\small\color{muted}\textbf{Figure 2.} Mean validation accuracy (\%) over 100 epochs.
+Each curve averages the same three seeds at every epoch, without smoothing.\par}
+
+\heading{Does a larger recurrent layer close the gap?}
+With scalar inputs and ten classes, the RNN has \(H(H+2)+10(H+1)\)
+parameters. Increasing \(H\) from 128 to 255 raises the count from 17,930
+to 68,095, within 0.4\% of the LSTM's 67,850. At \(T=20\) this wider RNN
+averaged 16.67\%. Its final training accuracies ranged from 10.125\% to
+27.125\%, so it struggled even on the training sequences.
+
+The LSTM led the original RNN in all six pairs at \(T=10,20\). At \(T=20\) the
+three gaps were 34.5, 48.5 and 55.5 points. Averaging epochs 91--100 gives
+91.48\% versus 44.90\%, close to the final-epoch result. Initialization differs
+between models, and the common learning rate could favor one architecture.
+Three seeds give limited precision about other training runs.
+
+\newpage
+\pdfbookmark[1]{1.2 First-digit intervention and encoding control}{intervention}
+\pagetitle{Which digits does the LSTM forget?}
+\subtitle{1.2 \quad Task 2 \quad A controlled test at \(T=20\)}
+To isolate the effect of the first digit, I fixed the next 18 inputs and tried each
+value of \(d\). Every input and its target form a valid palindrome.
+\[
+   \underbrace{(d,\ u_1,\ldots,u_9,\ u_9,\ldots,u_1)}_{\text{19 observed digits}}
+      \quad\longmapsto\quad d,\qquad d=0,\ldots,9 .
+\]
+I sampled 512 distinct strings \(u\) (seed 2026) absent from all \(T=20\) training and
+validation interiors. Every model saw the same 5,120 examples. Reusing these
+contexts across three seeds gives 1,536 groups of ten predictions per architecture.
+
+\begin{center}
+\includegraphics[width=.97\linewidth]{results/analysis/memory.pdf}
+\end{center}
+\note{\textbf{Figure 3.} Prediction percentages by true digit, pooled over seeds.
+Darker cells indicate higher values on a shared 0--100 scale. Values of at least 5\% are printed as whole percentages.}
+
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrr@{}}
+\toprule
+\textbf{Model} & \textbf{Accuracy} & \textbf{Distinct outputs} & \textbf{All ten correct} & \textbf{Constant output}\\
+\midrule
+LSTM 128 & 90.15\% & 9.26 & 39.06\% & 0.00\%\\
+RNN 128 & 44.25\% & 5.51 & 0.00\% & 0.00\%\\
+RNN 255 & 17.70\% & 1.88 & 0.00\% & 35.61\%\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 4.} Accuracy counts individual predictions. The remaining columns give the mean
+number of distinct predictions per group and the fractions of groups with all ten correct or only one output.}
+
+The LSTM recovered all ten digits in 600 groups, split 90, 502 and 8 across
+seeds 42, 43 and 44. The large spread matters. A strong pooled accuracy
+still leaves many contexts with at least one collision. Of 1,513 errors, 1,493
+missed by exactly one, and 1,406 involved a target of 7, 8 or 9.
+
+\heading{What if a large digit receives a small input value?}
+After seeing these errors, I retrained the three LSTMs with every input \(x\)
+replaced by \(9-x\), keeping the original targets, initial weights, splits and batch order.
+\begin{center}\small
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Input / target} & \textbf{0}&\textbf{1}&\textbf{2}&\textbf{3}&\textbf{4}&\textbf{5}&\textbf{6}&\textbf{7}&\textbf{8}&\textbf{9}\\
+\midrule
+\(x\) &7&14&0&1&1&5&79&\textbf{412}&\textbf{441}&\textbf{553}\\
+\(9-x\) &\textbf{956}&\textbf{459}&\textbf{135}&32&22&2&0&0&9&10\\
+\bottomrule
+\end{tabular*}
+\end{center}
+\note{\textbf{Table 5.} Errors per target digit in 1,536 trials. Bold marks the three largest counts in each row.}
+\finding{\textbf{Errors followed the encoding.} Originally 92.9\% of errors involved targets 7--9.
+After reversal, 95.4\% involved 0--2. The shift held in all three seeds, while accuracy
+changed from 90.15\% to 89.42\%. Recoding all inputs also changes training dynamics,
+so the experiment cannot identify a particular gate as the cause.}
